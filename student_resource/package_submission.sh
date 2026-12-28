@@ -21,7 +21,7 @@ zip -qr "$ZIP" \
     output/candidate_pairs.tsv \
     Documentation_template.md \
     code/business_entity_resolution \
-    -x '*/.venv/*' '*/__pycache__/*' '*/.pytest_cache/*' '*.parquet' '*/model_*/*' '*/tests/*'
+    -x '*/.venv/*' '*/__pycache__/*' '*/native/target/*' '*/.pytest_cache/*' '*.parquet' '*/model_*/*' '*/tests/*'
 echo "built $ZIP"
 du -h "$ZIP"
 unzip -l "$ZIP" | tail -3

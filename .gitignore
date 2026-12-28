@@ -6,6 +6,7 @@ student_resource/*.zip
 
 # Environments, caches, editor and tool config
 .venv/
+student_resource/code/business_entity_resolution/native/target/
 __pycache__/
 *.pyc
 .pytest_cache/

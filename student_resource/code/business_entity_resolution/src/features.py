@@ -11,7 +11,12 @@ from rapidfuzz import fuzz
 from rapidfuzz.distance import Levenshtein, JaroWinkler
 import jellyfish
 
-from normalize import addr_tokens, name_tokens
+from normalize import ADDR_STOP, NAME_STOP, addr_tokens, name_tokens
+
+try:
+    import pair_sets
+except ImportError:  # optional: `pip install ./native`, needs Rust
+    pair_sets = None
 
 FEATURE_COLS = [
     "name_jaccard", "name_trigram_jaccard", "name_token_sort_ratio",
@@ -25,6 +30,13 @@ FEATURE_COLS = [
     "addr_jaro_winkler", "addr_trigram_jaccard",
     "name_len_ratio", "pin_and_addr_present",
     "name_phonetic_match",
+]
+
+
+# Column order returned by both versions of the set features.
+SET_COLS = [
+    "name_jaccard", "name_overlap_coeff", "addr_jaccard",
+    "name_trigram_jaccard", "addr_trigram_jaccard",
 ]
 
 
@@ -44,27 +56,50 @@ def _trigrams(s: str) -> set:
     return {s[i:i + 3] for i in range(len(s) - 2)}
 
 
+def _overlap_coeff(a: list, b: list) -> float:
+    """Like Jaccard but asymmetric: good for substring business names."""
+    sa, sb = set(a), set(b)
+    if not sa or not sb:
+        return 0.0
+    return len(sa & sb) / min(len(sa), len(sb))
+
+
+def _set_features_py(pairs: pd.DataFrame) -> np.ndarray:
+    names = list(zip(name_tokens(pairs["name_norm_1"]), name_tokens(pairs["name_norm_2"])))
+    addrs = zip(addr_tokens(pairs["addr_norm_1"]), addr_tokens(pairs["addr_norm_2"]))
+    return np.column_stack([
+        [_jaccard(a, b) for a, b in names],
+        [_overlap_coeff(a, b) for a, b in names],
+        [_jaccard(a, b) for a, b in addrs],
+        [_jaccard(list(_trigrams(a)), list(_trigrams(b)))
+         for a, b in zip(pairs["name_norm_1"], pairs["name_norm_2"])],
+        [_jaccard(list(_trigrams(a)), list(_trigrams(b)))
+         for a, b in zip(pairs["addr_norm_1"], pairs["addr_norm_2"])],
+    ]).astype("float32")
+
+
+def _set_features_rust(pairs: pd.DataFrame) -> np.ndarray:
+    raw = pair_sets.set_features(
+        pairs["name_norm_1"].tolist(), pairs["name_norm_2"].tolist(),
+        pairs["addr_norm_1"].tolist(), pairs["addr_norm_2"].tolist(),
+        list(NAME_STOP), list(ADDR_STOP),
+    )
+    return np.frombuffer(raw, dtype="float32").reshape(-1, len(SET_COLS))
+
+
+set_features = _set_features_rust if pair_sets else _set_features_py
+
+
 def build_pair_features(pairs: pd.DataFrame) -> pd.DataFrame:
     """pairs must have *_1 (S1 side) and *_2 (candidate side) normalized columns.
 
-    Token lists are derived here from the normalized strings using the same
+    Token lists are derived in the set features from the normalized strings using the same
     tokenizers blocking uses, rather than being carried on the pair frame -- list
     columns joined onto a 100M-row pair set do not fit in memory.
     """
     out = pd.DataFrame(index=pairs.index)
+    out[SET_COLS] = set_features(pairs)
 
-    name_toks_1 = name_tokens(pairs["name_norm_1"])
-    name_toks_2 = name_tokens(pairs["name_norm_2"])
-    addr_toks_1 = addr_tokens(pairs["addr_norm_1"])
-    addr_toks_2 = addr_tokens(pairs["addr_norm_2"])
-
-    out["name_jaccard"] = [
-        _jaccard(a, b) for a, b in zip(name_toks_1, name_toks_2)
-    ]
-    out["name_trigram_jaccard"] = [
-        _jaccard(list(_trigrams(a)), list(_trigrams(b)))
-        for a, b in zip(pairs["name_norm_1"], pairs["name_norm_2"])
-    ]
     out["name_token_sort_ratio"] = [
         fuzz.token_sort_ratio(a, b) / 100.0
         for a, b in zip(pairs["name_norm_1"], pairs["name_norm_2"])
@@ -77,9 +112,6 @@ def build_pair_features(pairs: pd.DataFrame) -> pd.DataFrame:
         pairs["name_norm_1"].str.len() - pairs["name_norm_2"].str.len()
     ).abs()
 
-    out["addr_jaccard"] = [
-        _jaccard(a, b) for a, b in zip(addr_toks_1, addr_toks_2)
-    ]
     out["addr_ratio"] = [
         fuzz.ratio(a, b) / 100.0
         for a, b in zip(pairs["addr_norm_1"], pairs["addr_norm_2"])
@@ -125,26 +157,9 @@ def build_pair_features(pairs: pd.DataFrame) -> pd.DataFrame:
         for a, b in zip(pairs["name_norm_1"], pairs["name_norm_2"])
     ]
 
-    # Overlap coefficient (like Jaccard but asymmetric - good for substring business names)
-    def overlap_coeff(a, b):
-        sa, sb = set(a), set(b)
-        if not sa or not sb:
-            return 0.0
-        return len(sa & sb) / min(len(sa), len(sb))
-
-    out["name_overlap_coeff"] = [
-        overlap_coeff(a, b) for a, b in zip(name_toks_1, name_toks_2)
-    ]
-
     # Address Jaro-Winkler
     out["addr_jaro_winkler"] = [
         JaroWinkler.similarity(a, b)
-        for a, b in zip(pairs["addr_norm_1"], pairs["addr_norm_2"])
-    ]
-
-    # Character trigram Jaccard on address (catches address typos)
-    out["addr_trigram_jaccard"] = [
-        _jaccard(list(_trigrams(a)), list(_trigrams(b)))
         for a, b in zip(pairs["addr_norm_1"], pairs["addr_norm_2"])
     ]
 

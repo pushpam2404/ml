@@ -38,6 +38,10 @@ _ADDR_SYNONYMS = {
     "passage": "passage", "quartier": "quartier",
 }
 
+# Words too common to count as evidence that two records match.
+NAME_STOP = set(_SYNONYMS.values()) | {"the", "of", "for", "de", "du", "des", "le", "la", "les", "et"}
+ADDR_STOP = set(_ADDR_SYNONYMS.values())
+
 _PUNCT_RE = re.compile(r"[^a-z0-9\s]")
 _WS_RE = re.compile(r"\s+")
 _PIN_RE = re.compile(r"(\d{5,6})(?!.*\d{5,6})")  # last 5-6 digit run
@@ -83,11 +87,9 @@ def name_tokens(name_norm: pd.Series, min_len: int = 3) -> pd.Series:
     and de-duplicating here is free, whereas de-duplicating the exploded index later
     costs a hash over tens of millions of rows.
     """
-    stop = set(_SYNONYMS.values()) | {"the", "of", "for", "de", "du", "des", "le", "la", "les", "et"}
-
     def toks(text: str):
         return list(dict.fromkeys(
-            t for t in text.split() if len(t) >= min_len and t not in stop
+            t for t in text.split() if len(t) >= min_len and t not in NAME_STOP
         ))
 
     return name_norm.map(toks)
@@ -95,12 +97,10 @@ def name_tokens(name_norm: pd.Series, min_len: int = 3) -> pd.Series:
 
 def addr_tokens(addr_norm: pd.Series, min_len: int = 3) -> pd.Series:
     """Distinct significant address tokens per row (see name_tokens on de-duplication)."""
-    stop = set(_ADDR_SYNONYMS.values())
-
     def toks(text: str):
         return list(dict.fromkeys(
             t for t in text.split()
-            if len(t) >= min_len and t not in stop and not t.isdigit()
+            if len(t) >= min_len and t not in ADDR_STOP and not t.isdigit()
         ))
 
     return addr_norm.map(toks)

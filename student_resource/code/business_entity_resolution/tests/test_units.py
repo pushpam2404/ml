@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+import features
 from evaluate import f_beta, macro_f_beta
 from normalize import normalize_names, normalize_addresses, extract_pin, name_tokens
 from selection import select_by_threshold, select_expected_f
@@ -57,6 +58,15 @@ def test_extract_pin_takes_last_digit_run():
 def test_name_tokens_drop_legal_suffixes_and_dedupe():
     toks = name_tokens(pd.Series(["iris iris brothers pvt ltd"]))[0]
     assert toks == ["iris", "brothers"]
+
+
+@pytest.mark.skipif(features.pair_sets is None, reason="native extension not installed")
+def test_rust_set_features_match_python():
+    names = ["", "a", "ab", "a b", "iris iris brothers pvt ltd", "brothers iris", "the co", "acme 123"]
+    addrs = ["", "1", "12 34", "12 main st 62701", "62701 main main rd", "main", "st", "aaaa aaa"]
+    pairs = pd.DataFrame([(n1, n2, a1, a2) for n1, a1 in zip(names, addrs) for n2, a2 in zip(names, addrs)],
+                         columns=["name_norm_1", "name_norm_2", "addr_norm_1", "addr_norm_2"])
+    np.testing.assert_array_equal(features._set_features_rust(pairs), features._set_features_py(pairs))
 
 
 def test_select_by_threshold_is_inclusive():

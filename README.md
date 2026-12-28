@@ -54,6 +54,7 @@ student_resource/
   package_submission.sh              builds the submission zip
   code/business_entity_resolution/
     requirements.txt                 pinned dependencies
+    native/                          optional Rust version of the slowest features
     model/                           final XGBoost model + metadata (7 MB)
     src/                             pipeline: normalize, blocking, features, score,
                                      selection, train, predict, evaluate, tune_selection
@@ -68,7 +69,10 @@ Python 3.12 with the pinned requirements:
 cd student_resource/code/business_entity_resolution
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
+.venv/bin/pip install ./native   # optional, needs Rust (https://rustup.rs)
 ```
+
+The last line builds a small Rust version of the five token and trigram overlap features, which took most of the feature-building time as Python sets. Without it the pipeline runs the Python version and gives the same values. On 2M made-up pairs with 9 workers on an M4 laptop, building all 21 features took 4.9 s with it and 18.8 s without.
 
 The data is not included. The files come from the challenge portal and I have no public URL to script a download from. Put them in `student_resource/dataset/` with this layout (all tab-separated):
 
@@ -107,7 +111,7 @@ cd student_resource/code/business_entity_resolution
 .venv/bin/python -m pytest tests
 ```
 
-21 tests, about 6 seconds. They cover the metric against the worked example in the problem statement, normalisation, both selection rules, each module's own self-check, and a full train, predict and validate run on a small made-up dataset (`tests/synthetic.py`). That run includes a country absent from training and has to pass the organisers' validator. It proves the pipeline runs and writes a valid submission. It says nothing about accuracy on the real data, because the made-up data is far easier. I also checked that the committed `model/` loads and scores with the pinned xgboost.
+22 tests, about 6 seconds; the one comparing the Rust and Python features is skipped if the Rust part is not installed. They cover the metric against the worked example in the problem statement, normalisation, both selection rules, each module's own self-check, and a full train, predict and validate run on a small made-up dataset (`tests/synthetic.py`). That run includes a country absent from training and has to pass the organisers' validator. It proves the pipeline runs and writes a valid submission. It says nothing about accuracy on the real data, because the made-up data is far easier. I also checked that the committed `model/` loads and scores with the pinned xgboost.
 
 ## Limitations
 
